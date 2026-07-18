@@ -1,10 +1,6 @@
 use soroban_sdk::contracterror;
 
 /// Errors returned by the campaign-escrow contract.
-///
-/// TODO(contributors): extend as apply/approve/proof/dispute logic is filled
-/// in — e.g. `ApplicationAlreadyExists`, `ProofAlreadySubmitted`,
-/// `NotApprovedCreator`, `DisputeAlreadyRaised`.
 #[contracterror]
 #[derive(Copy, Clone, Debug, Eq, PartialEq, PartialOrd, Ord)]
 #[repr(u32)]
@@ -19,4 +15,10 @@ pub enum Error {
     DeadlinePassed = 8,
     MaxCreatorsReached = 9,
     InsufficientEscrowBalance = 10,
+    ApplicationAlreadyExists = 11,
+    ProofAlreadySubmitted = 12,
+    NotApprovedCreator = 13,
+    DeadlineNotReached = 14,
+    ProofNotSubmitted = 15,
+    AlreadyPaid = 16,
 }

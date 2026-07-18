@@ -58,16 +58,7 @@ impl CampaignEscrowContract {
 
     /// Create a new draft campaign owned by `business`. Not yet escrowed —
     /// call `fund_campaign` afterwards to deposit `total_budget`.
-    ///
-    /// TODO(contributors): implement. Should at minimum:
-    /// - `business.require_auth()`
-    /// - validate `total_budget > 0`, `max_creators > 0`
-    /// - validate `application_deadline < completion_deadline` and both are
-    ///   in the future (`env.ledger().timestamp()`)
-    /// - allocate an id via `storage::next_campaign_id`, persist a
-    ///   `Campaign` in `CampaignStatus::Draft` with `escrow_balance: 0`
-    /// - emit `events::campaign_created`
-    #[allow(unused_variables, clippy::too_many_arguments)]
+    #[allow(clippy::too_many_arguments)]
     pub fn create_campaign(
         env: Env,
         business: Address,
@@ -78,7 +69,45 @@ impl CampaignEscrowContract {
         completion_deadline: u64,
         metadata_uri: String,
     ) -> Result<CampaignId, Error> {
-        todo!("design + implement campaign creation — see doc comment above")
+        business.require_auth();
+
+        if total_budget <= 0 {
+            return Err(Error::InvalidAmount);
+        }
+        if max_creators == 0 {
+            return Err(Error::InvalidAmount);
+        }
+        let now = env.ledger().timestamp();
+        if application_deadline <= now || completion_deadline <= now {
+            return Err(Error::DeadlinePassed);
+        }
+        if application_deadline >= completion_deadline {
+            return Err(Error::InvalidStatus);
+        }
+
+        let id = storage::next_campaign_id(&env);
+        let campaign = Campaign {
+            id,
+            business: business.clone(),
+            asset,
+            total_budget,
+            escrow_balance: 0,
+            max_creators,
+            approved_count: 0,
+            application_deadline,
+            completion_deadline,
+            metadata_uri,
+            status: ads_bazaar_shared::CampaignStatus::Draft,
+        };
+        storage::set_campaign(&env, &campaign);
+
+        events::CampaignCreated {
+            business,
+            campaign_id: id,
+        }
+        .publish(&env);
+
+        Ok(id)
     }
 
     /// Transfer `campaign.total_budget` of `campaign.asset.token` from
