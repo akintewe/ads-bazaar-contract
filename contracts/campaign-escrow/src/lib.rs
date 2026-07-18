@@ -131,7 +131,8 @@ impl CampaignEscrowContract {
         }
 
         let token = soroban_sdk::token::Client::new(&env, &campaign.asset.token);
-        token.transfer(&business, &env.current_contract_address(), &campaign.total_budget);
+        let contract_address = env.current_contract_address();
+        token.transfer(&business, &contract_address, &campaign.total_budget);
 
         campaign.escrow_balance = campaign.total_budget;
         campaign.status = ads_bazaar_shared::CampaignStatus::Funded;
@@ -371,11 +372,8 @@ impl CampaignEscrowContract {
         let refund_amount = campaign.escrow_balance;
         if refund_amount > 0 {
             let token = soroban_sdk::token::Client::new(&env, &campaign.asset.token);
-            token.transfer(
-                &env.current_contract_address(),
-                &business,
-                &refund_amount,
-            );
+            let contract_address = env.current_contract_address();
+            token.transfer(&contract_address, &business, &refund_amount);
         }
 
         campaign.escrow_balance = 0;
