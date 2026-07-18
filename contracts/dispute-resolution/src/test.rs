@@ -47,8 +47,7 @@ fn get_dispute_not_found_before_creation() {
 }
 
 #[test]
-#[should_panic(expected = "not yet implemented")]
-fn raise_dispute_is_not_yet_implemented() {
+fn raise_dispute_fails_without_a_campaign() {
     let env = Env::default();
     env.mock_all_auths();
     let (client, admin, escrow_contract) = setup(&env);
@@ -56,10 +55,11 @@ fn raise_dispute_is_not_yet_implemented() {
 
     let raised_by = Address::generate(&env);
     let creator = Address::generate(&env);
-    client.raise_dispute(
+    let result = client.try_raise_dispute(
         &raised_by,
         &0,
         &creator,
         &String::from_str(&env, "ipfs://evidence"),
     );
+    assert!(result.is_err());
 }

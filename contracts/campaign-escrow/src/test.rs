@@ -62,11 +62,7 @@ fn get_campaign_not_found_before_creation() {
 }
 
 #[test]
-#[should_panic(expected = "not yet implemented")]
-fn create_campaign_is_not_yet_implemented() {
-    // Documents current scaffold state: this will start failing (in a good
-    // way) once `create_campaign` is implemented — replace this test with a
-    // real assertion at that point.
+fn create_campaign_persists_draft_campaign() {
     let env = Env::default();
     env.mock_all_auths();
     let (client, admin, dispute_contract) = setup(&env);
@@ -79,7 +75,7 @@ fn create_campaign_is_not_yet_implemented() {
         symbol: String::from_str(&env, "USDC"),
     };
 
-    client.create_campaign(
+    let campaign_id = client.create_campaign(
         &business,
         &asset,
         &1_000_000,
@@ -88,4 +84,10 @@ fn create_campaign_is_not_yet_implemented() {
         &(env.ledger().timestamp() + 604_800),
         &String::from_str(&env, "ipfs://brief"),
     );
+
+    let campaign = client.get_campaign(&campaign_id);
+    assert_eq!(campaign.business, business);
+    assert_eq!(campaign.total_budget, 1_000_000);
+    assert_eq!(campaign.escrow_balance, 0);
+    assert_eq!(campaign.status, ads_bazaar_shared::CampaignStatus::Draft);
 }
