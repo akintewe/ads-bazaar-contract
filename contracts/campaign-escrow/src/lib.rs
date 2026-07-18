@@ -189,12 +189,9 @@ impl CampaignEscrowContract {
     }
 
     /// Business approves a pending application and sets the agreed payout
-    /// amount for that creator.
-    ///
-    /// TODO(contributors): implement. Must guard against approving more
-    /// creators than `max_creators`, or approving a total `payout_amount`
-    /// that exceeds `escrow_balance`.
-    #[allow(unused_variables)]
+    /// amount for that creator. Guards against approving more creators than
+    /// `max_creators`, or a total approved `payout_amount` that exceeds the
+    /// campaign's `escrow_balance`.
     pub fn approve_creator(
         env: Env,
         business: Address,
@@ -203,7 +200,49 @@ impl CampaignEscrowContract {
         payout_amount: i128,
     ) -> Result<(), Error> {
         business.require_auth();
-        todo!("design + implement creator approval — see doc comment above")
+
+        if payout_amount <= 0 {
+            return Err(Error::InvalidAmount);
+        }
+
+        let mut campaign = storage::get_campaign(&env, campaign_id)?;
+        if campaign.business != business {
+            return Err(Error::Unauthorized);
+        }
+        if campaign.status != ads_bazaar_shared::CampaignStatus::Funded
+            && campaign.status != ads_bazaar_shared::CampaignStatus::Active
+        {
+            return Err(Error::InvalidStatus);
+        }
+        if campaign.approved_count >= campaign.max_creators {
+            return Err(Error::MaxCreatorsReached);
+        }
+
+        let mut application = storage::get_application(&env, campaign_id, &creator)?;
+        if application.status != ads_bazaar_shared::ApplicationStatus::Pending {
+            return Err(Error::InvalidStatus);
+        }
+        if payout_amount > campaign.escrow_balance {
+            return Err(Error::InsufficientEscrowBalance);
+        }
+
+        application.payout_amount = payout_amount;
+        application.status = ads_bazaar_shared::ApplicationStatus::Approved;
+        storage::set_application(&env, &application);
+
+        campaign.approved_count += 1;
+        campaign.escrow_balance -= payout_amount;
+        campaign.status = ads_bazaar_shared::CampaignStatus::Active;
+        storage::set_campaign(&env, &campaign);
+
+        events::CreatorApproved {
+            campaign_id,
+            creator,
+            payout_amount,
+        }
+        .publish(&env);
+
+        Ok(())
     }
 
     /// Approved creator submits proof of completed work.
