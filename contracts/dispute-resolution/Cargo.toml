@@ -16,6 +16,7 @@ testutils = ["soroban-sdk/testutils"]
 [dependencies]
 soroban-sdk = { workspace = true }
 ads-bazaar-shared = { workspace = true }
+ads-bazaar-campaign-escrow = { path = "../campaign-escrow" }
 
 [dev-dependencies]
 soroban-sdk = { workspace = true, features = ["testutils"] }

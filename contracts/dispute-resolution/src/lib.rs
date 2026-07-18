@@ -17,7 +17,8 @@ mod types;
 pub use error::Error;
 pub use types::Dispute;
 
-use ads_bazaar_shared::{CampaignId, DisputeId, DisputeOutcome};
+use ads_bazaar_campaign_escrow::CampaignEscrowContractClient;
+use ads_bazaar_shared::{CampaignId, DisputeId, DisputeOutcome, DisputeStatus};
 use soroban_sdk::{contract, contractimpl, Address, Env, String};
 
 #[contract]
@@ -40,14 +41,11 @@ impl DisputeResolutionContract {
         Ok(())
     }
 
-    /// Raise a dispute over a creator's payout on a given campaign.
-    ///
-    /// TODO(contributors): implement. Should call
-    /// `campaign_escrow::Client::freeze_for_dispute` on the configured
-    /// escrow contract once that hook exists, so funds can't be released
-    /// mid-dispute. Decide who may raise a dispute (business, creator, or
-    /// both) and whether there's a time window after proof submission.
-    #[allow(unused_variables)]
+    /// Raise a dispute over a creator's payout on a given campaign. Either
+    /// the campaign's business or the disputed creator may raise it — both
+    /// are participants with something at stake in the outcome. Freezes the
+    /// application in `campaign-escrow` via `freeze_for_dispute` so funds
+    /// can't be released while the dispute is under review.
     pub fn raise_dispute(
         env: Env,
         raised_by: Address,
@@ -56,13 +54,42 @@ impl DisputeResolutionContract {
         reason_uri: String,
     ) -> Result<DisputeId, Error> {
         raised_by.require_auth();
-        todo!("design + implement dispute raising — see doc comment above")
+
+        let escrow_contract = storage::get_escrow_contract(&env)?;
+        let escrow = CampaignEscrowContractClient::new(&env, &escrow_contract);
+        let campaign = escrow.get_campaign(&campaign_id);
+        if raised_by != campaign.business && raised_by != creator {
+            return Err(Error::Unauthorized);
+        }
+
+        escrow.freeze_for_dispute(&campaign_id, &creator);
+
+        let id = storage::next_dispute_id(&env);
+        let dispute = Dispute {
+            campaign_id,
+            creator,
+            raised_by: raised_by.clone(),
+            reason_uri,
+            arbiter: None,
+            status: DisputeStatus::Raised,
+            outcome: DisputeOutcome::Pending,
+            raised_at: env.ledger().timestamp(),
+            resolved_at: None,
+        };
+        storage::set_dispute(&env, id, &dispute);
+
+        events::DisputeRaised {
+            dispute_id: id,
+            raised_by,
+        }
+        .publish(&env);
+
+        Ok(id)
     }
 
-    /// Assign an arbiter to review a raised dispute.
-    ///
-    /// TODO(contributors): implement once the arbitration model is decided.
-    #[allow(unused_variables)]
+    /// Assign an arbiter to review a raised dispute. Only the contract
+    /// admin may assign arbiters — this is the simplest starting point for
+    /// the single-trusted-arbiter model described in `types::Dispute`.
     pub fn assign_arbiter(
         env: Env,
         admin: Address,
@@ -70,15 +97,27 @@ impl DisputeResolutionContract {
         arbiter: Address,
     ) -> Result<(), Error> {
         admin.require_auth();
-        todo!("design + implement arbiter assignment — see doc comment above")
+
+        let stored_admin = storage::get_admin(&env)?;
+        if admin != stored_admin {
+            return Err(Error::Unauthorized);
+        }
+
+        let mut dispute = storage::get_dispute(&env, dispute_id)?;
+        if dispute.status != DisputeStatus::Raised {
+            return Err(Error::InvalidStatus);
+        }
+
+        dispute.arbiter = Some(arbiter);
+        dispute.status = DisputeStatus::UnderReview;
+        storage::set_dispute(&env, dispute_id, &dispute);
+
+        Ok(())
     }
 
     /// Arbiter resolves a dispute with a final outcome, then calls back
-    /// into `campaign-escrow::resolve_dispute_payout` to release/refund
-    /// the frozen funds accordingly.
-    ///
-    /// TODO(contributors): implement.
-    #[allow(unused_variables)]
+    /// into `campaign-escrow::resolve_dispute_payout` to release the
+    /// frozen funds accordingly.
     pub fn resolve_dispute(
         env: Env,
         arbiter: Address,
@@ -86,7 +125,39 @@ impl DisputeResolutionContract {
         outcome: DisputeOutcome,
     ) -> Result<(), Error> {
         arbiter.require_auth();
-        todo!("design + implement dispute resolution — see doc comment above")
+
+        let mut dispute = storage::get_dispute(&env, dispute_id)?;
+        if dispute.status != DisputeStatus::UnderReview {
+            return Err(Error::InvalidStatus);
+        }
+        if dispute.arbiter != Some(arbiter.clone()) {
+            return Err(Error::Unauthorized);
+        }
+
+        let creator_bps = match outcome {
+            DisputeOutcome::Pending => return Err(Error::InvalidStatus),
+            DisputeOutcome::CreatorFavored => ads_bazaar_shared::BASIS_POINTS_DENOMINATOR,
+            DisputeOutcome::BusinessFavored => 0,
+            DisputeOutcome::Split(bps) => {
+                if !(0..=ads_bazaar_shared::BASIS_POINTS_DENOMINATOR).contains(&bps) {
+                    return Err(Error::InvalidStatus);
+                }
+                bps
+            }
+        };
+
+        let escrow_contract = storage::get_escrow_contract(&env)?;
+        let escrow = CampaignEscrowContractClient::new(&env, &escrow_contract);
+        escrow.resolve_dispute_payout(&dispute.campaign_id, &dispute.creator, &creator_bps);
+
+        dispute.outcome = outcome;
+        dispute.status = DisputeStatus::Resolved;
+        dispute.resolved_at = Some(env.ledger().timestamp());
+        storage::set_dispute(&env, dispute_id, &dispute);
+
+        events::DisputeResolved { dispute_id }.publish(&env);
+
+        Ok(())
     }
 
     /// Read-only lookup of a dispute's current state.
