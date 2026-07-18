@@ -245,13 +245,11 @@ impl CampaignEscrowContract {
         Ok(())
     }
 
-    /// Approved creator submits proof of completed work.
-    ///
-    /// TODO(contributors): implement. Decide the proof format/verification
-    /// story (off-chain URI only vs. on-chain hash commitment, oracle
-    /// attestation, etc.) — this is likely the single biggest open design
-    /// question in this contract.
-    #[allow(unused_variables)]
+    /// Approved creator submits proof of completed work, as an off-chain
+    /// URI (IPFS/HTTPS) pointing to the deliverable. No on-chain
+    /// verification of the proof's contents is performed here — this
+    /// contract only enforces who may submit and when. Business review
+    /// happens via `release_payment`.
     pub fn submit_proof(
         env: Env,
         creator: Address,
@@ -259,7 +257,32 @@ impl CampaignEscrowContract {
         proof_uri: String,
     ) -> Result<(), Error> {
         creator.require_auth();
-        todo!("design + implement proof submission/verification — see doc comment above")
+
+        let campaign = storage::get_campaign(&env, campaign_id)?;
+        if env.ledger().timestamp() > campaign.completion_deadline {
+            return Err(Error::DeadlinePassed);
+        }
+
+        let mut application = storage::get_application(&env, campaign_id, &creator)?;
+        match application.status {
+            ads_bazaar_shared::ApplicationStatus::Approved => {}
+            ads_bazaar_shared::ApplicationStatus::ProofSubmitted => {
+                return Err(Error::ProofAlreadySubmitted)
+            }
+            _ => return Err(Error::NotApprovedCreator),
+        }
+
+        application.proof_uri = Some(proof_uri);
+        application.status = ads_bazaar_shared::ApplicationStatus::ProofSubmitted;
+        storage::set_application(&env, &application);
+
+        events::ProofSubmitted {
+            campaign_id,
+            creator,
+        }
+        .publish(&env);
+
+        Ok(())
     }
 
     /// Release an approved creator's escrowed payout after proof is
