@@ -343,20 +343,52 @@ impl CampaignEscrowContract {
         Ok(())
     }
 
-    /// Cancel a campaign and refund any remaining escrow balance to the
-    /// business.
-    ///
-    /// TODO(contributors): implement. Decide whether cancellation is allowed
-    /// once creators are already approved/active, and if so how their
-    /// pending payouts are handled.
-    #[allow(unused_variables)]
+    /// Cancel a campaign and refund its remaining unreserved escrow balance
+    /// to the business. Cancellation is allowed from `Draft`, `Funded`, or
+    /// `Active` — funds already reserved for approved creators
+    /// (`escrow_balance` only ever tracks the *unreserved* remainder, see
+    /// `approve_creator`) stay escrowed so those creators can still submit
+    /// proof and be paid via `release_payment` even after the campaign is
+    /// cancelled.
     pub fn cancel_campaign(
         env: Env,
         business: Address,
         campaign_id: CampaignId,
     ) -> Result<(), Error> {
         business.require_auth();
-        todo!("design + implement cancellation/refund — see doc comment above")
+
+        let mut campaign = storage::get_campaign(&env, campaign_id)?;
+        if campaign.business != business {
+            return Err(Error::Unauthorized);
+        }
+        match campaign.status {
+            ads_bazaar_shared::CampaignStatus::Draft
+            | ads_bazaar_shared::CampaignStatus::Funded
+            | ads_bazaar_shared::CampaignStatus::Active => {}
+            _ => return Err(Error::InvalidStatus),
+        }
+
+        let refund_amount = campaign.escrow_balance;
+        if refund_amount > 0 {
+            let token = soroban_sdk::token::Client::new(&env, &campaign.asset.token);
+            token.transfer(
+                &env.current_contract_address(),
+                &business,
+                &refund_amount,
+            );
+        }
+
+        campaign.escrow_balance = 0;
+        campaign.status = ads_bazaar_shared::CampaignStatus::Cancelled;
+        storage::set_campaign(&env, &campaign);
+
+        events::CampaignCancelled {
+            campaign_id,
+            refunded_amount: refund_amount,
+        }
+        .publish(&env);
+
+        Ok(())
     }
 
     /// Freeze a campaign's escrow so funds cannot be released while a
