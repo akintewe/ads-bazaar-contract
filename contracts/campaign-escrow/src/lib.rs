@@ -112,20 +112,37 @@ impl CampaignEscrowContract {
 
     /// Transfer `campaign.total_budget` of `campaign.asset.token` from
     /// `business` into this contract, moving the campaign from `Draft` to
-    /// `Funded`.
-    ///
-    /// TODO(contributors): implement using
-    /// `soroban_sdk::token::Client::new(&env, &campaign.asset.token).transfer(...)`.
-    /// Decide whether partial/top-up funding is allowed or funding is
-    /// strictly all-at-once.
-    #[allow(unused_variables)]
+    /// `Funded`. Funding is strictly all-at-once — partial/top-up funding
+    /// is not supported.
     pub fn fund_campaign(
         env: Env,
         business: Address,
         campaign_id: CampaignId,
     ) -> Result<(), Error> {
         business.require_auth();
-        todo!("design + implement escrow funding — see doc comment above")
+
+        let mut campaign = storage::get_campaign(&env, campaign_id)?;
+        if campaign.business != business {
+            return Err(Error::Unauthorized);
+        }
+        if campaign.status != ads_bazaar_shared::CampaignStatus::Draft {
+            return Err(Error::InvalidStatus);
+        }
+
+        let token = soroban_sdk::token::Client::new(&env, &campaign.asset.token);
+        token.transfer(&business, &env.current_contract_address(), &campaign.total_budget);
+
+        campaign.escrow_balance = campaign.total_budget;
+        campaign.status = ads_bazaar_shared::CampaignStatus::Funded;
+        storage::set_campaign(&env, &campaign);
+
+        events::CampaignFunded {
+            campaign_id,
+            amount: campaign.total_budget,
+        }
+        .publish(&env);
+
+        Ok(())
     }
 
     /// Creator applies to an active (`Funded`) campaign.
