@@ -9,7 +9,7 @@ The initial focus is emerging-market creator commerce: Nigerian businesses payin
 This repository is the on-chain layer of the [AdsBazaar](https://twitter.com/AdsBazaar5) product: the Soroban contracts that hold campaign budgets in escrow and arbitrate contested payouts. The frontend and backend live in a separate repository.
 
 > [!NOTE]
-> This repository is an early scaffold. The contract data model, storage schema, error types, event types, and public API surface are in place and tested; the state-transition logic for most of the marketplace flow (campaign creation, funding, creator approval, proof review, payout release, dispute arbitration) is intentionally left as `todo!()` for contributors to design and implement. See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for exactly what's implemented vs. open.
+> The full campaign lifecycle (creation, funding, creator applications, approval, proof submission, payout release, cancellation) and a single-trusted-arbiter dispute flow are now implemented end-to-end across both contracts. See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the current design decisions and what's still open before mainnet (formal arbitration model beyond a single arbiter, on-chain proof verification, fee governance, external audit).
 
 ---
 
@@ -78,14 +78,14 @@ pub enum CampaignStatus {
 | Function | Purpose | Status |
 | --- | --- | --- |
 | `initialize` | Sets admin, trusted dispute contract, platform fee bps | Implemented |
-| `create_campaign` | Business creates a draft campaign for a given `PayoutAsset` | `todo!()` |
-| `fund_campaign` | Transfers the campaign budget from the business into escrow | `todo!()` |
-| `apply_to_campaign` | Creator applies to a funded campaign | `todo!()` |
-| `approve_creator` | Business approves an applicant and sets their payout amount | `todo!()` |
-| `submit_proof` | Approved creator submits proof of completed work | `todo!()` |
-| `release_payment` | Releases an approved creator's escrowed payout, minus platform fee | `todo!()` |
-| `cancel_campaign` | Cancels a campaign and refunds the remaining escrow balance | `todo!()` |
-| `freeze_for_dispute` / `resolve_dispute_payout` | Cross-contract hooks called only by `dispute-resolution` | `todo!()` |
+| `create_campaign` | Business creates a draft campaign for a given `PayoutAsset` | Implemented |
+| `fund_campaign` | Transfers the campaign budget from the business into escrow | Implemented |
+| `apply_to_campaign` | Creator applies to a funded/active campaign | Implemented |
+| `approve_creator` | Business approves an applicant and sets their payout amount | Implemented |
+| `submit_proof` | Approved creator submits proof of completed work | Implemented |
+| `release_payment` | Releases an approved creator's escrowed payout, minus platform fee | Implemented |
+| `cancel_campaign` | Cancels a campaign and refunds the remaining unreserved escrow balance | Implemented |
+| `freeze_for_dispute` / `resolve_dispute_payout` | Cross-contract hooks called only by `dispute-resolution` | Implemented |
 | `get_campaign` / `get_application` | Read-only lookups | Implemented |
 
 `dispute-resolution`:
@@ -93,12 +93,12 @@ pub enum CampaignStatus {
 | Function | Purpose | Status |
 | --- | --- | --- |
 | `initialize` | Sets admin and the trusted escrow contract address | Implemented |
-| `raise_dispute` | Raise a dispute over a creator's payout on a campaign | `todo!()` |
-| `assign_arbiter` | Assign an arbiter to review a raised dispute | `todo!()` |
-| `resolve_dispute` | Arbiter resolves a dispute and triggers payout via escrow | `todo!()` |
+| `raise_dispute` | Raise a dispute over a creator's payout on a campaign | Implemented |
+| `assign_arbiter` | Assign an arbiter to review a raised dispute | Implemented |
+| `resolve_dispute` | Arbiter resolves a dispute and triggers payout via escrow | Implemented |
 | `get_dispute` | Read-only lookup | Implemented |
 
-Every `todo!()` has a doc comment directly above it in `lib.rs` describing intended behavior and the open design question it depends on — see [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md#open-design-questions-for-contributors) for the full list (proof-of-work verification, payout sizing, arbitration model, fee collection, release trigger).
+See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md#design-decisions) for the design decisions each implementation made and what's still open before mainnet.
 
 ### Escrow design principles
 
@@ -186,7 +186,7 @@ stellar contract deploy \
 
 ## Testing
 
-Current coverage exercises what's implemented so far: `initialize`, read-only getters, and that each unimplemented function correctly panics. As `todo!()`s are filled in, add real tests alongside them (see `CONTRIBUTING.md`).
+Current coverage exercises `initialize`, read-only getters, and basic happy-path/guard checks for `create_campaign` and `raise_dispute`. The full lifecycle is implemented but not yet exhaustively tested — see `CONTRIBUTING.md` for the pattern to follow.
 
 | Area | Tests to add |
 | --- | --- |
@@ -218,9 +218,9 @@ Known areas requiring design work before production: formal dispute resolution/a
 | Phase | Focus | Status |
 | --- | --- | --- |
 | 0 | Workspace scaffold: data model, storage, errors, events, CI | Done |
-| 1 | Campaign creation, funding, and escrow release logic | Planned |
-| 2 | Creator application, approval, and proof submission flow | Planned |
-| 3 | Dispute arbitration model and cross-contract dispute hooks | Planned |
+| 1 | Campaign creation, funding, and escrow release logic | Done |
+| 2 | Creator application, approval, and proof submission flow | Done |
+| 3 | Dispute arbitration model and cross-contract dispute hooks | Done (single-arbiter model) |
 | 4 | Testnet deployment and integration with the backend indexer | Planned |
 | 5 | External audit and mainnet launch | Planned |
 
@@ -234,10 +234,10 @@ See [`CONTRIBUTING.md`](CONTRIBUTING.md) for the full guide. Short version: read
 
 ### Good first contribution areas
 
-- `create_campaign` / `fund_campaign` — the core escrow funding flow
-- Contract tests for deadline and payout edge cases as each function lands
-- Proof-of-work verification design (`submit_proof`) — see the open question in `docs/ARCHITECTURE.md`
-- Arbitration model proposal for `dispute-resolution`
+- Contract tests for deadline and payout edge cases across the now-implemented lifecycle
+- On-chain proof-of-work verification design (`submit_proof` currently accepts an unverified off-chain URI) — see the open question in `docs/ARCHITECTURE.md`
+- Juror/oracle-based arbitration model to replace or augment the current single-trusted-arbiter design in `dispute-resolution`
+- Auto-release timeout for `release_payment` so creators aren't stuck waiting on an unresponsive business
 
 Open an issue before starting large protocol or state-machine changes.
 
@@ -248,7 +248,7 @@ Open an issue before starting large protocol or state-machine changes.
 Pre-testnet, under active development.
 
 - Workspace, storage schema, error/event types: in place and tested.
-- Core escrow and marketplace state-transition logic: open, tracked as `todo!()` in `lib.rs`.
+- Core escrow and marketplace state-transition logic: implemented, including the single-trusted-arbiter dispute flow.
 - Testnet deployment: pending.
 - External audit: not yet started.
 
