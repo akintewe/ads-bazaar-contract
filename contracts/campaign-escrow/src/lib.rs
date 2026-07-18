@@ -145,12 +145,9 @@ impl CampaignEscrowContract {
         Ok(())
     }
 
-    /// Creator applies to an active (`Funded`) campaign.
-    ///
-    /// TODO(contributors): implement. Consider: can a creator apply twice?
-    /// What happens at `application_deadline`? Should this be permissionless
-    /// or allow-listed?
-    #[allow(unused_variables)]
+    /// Creator applies to an active (`Funded`) campaign. Applications are
+    /// permissionless — any address may apply once per campaign, up until
+    /// `application_deadline`.
     pub fn apply_to_campaign(
         env: Env,
         creator: Address,
@@ -158,7 +155,37 @@ impl CampaignEscrowContract {
         pitch_uri: String,
     ) -> Result<(), Error> {
         creator.require_auth();
-        todo!("design + implement creator applications — see doc comment above")
+
+        let campaign = storage::get_campaign(&env, campaign_id)?;
+        if campaign.status != ads_bazaar_shared::CampaignStatus::Funded
+            && campaign.status != ads_bazaar_shared::CampaignStatus::Active
+        {
+            return Err(Error::InvalidStatus);
+        }
+        if env.ledger().timestamp() > campaign.application_deadline {
+            return Err(Error::DeadlinePassed);
+        }
+        if storage::get_application(&env, campaign_id, &creator).is_ok() {
+            return Err(Error::ApplicationAlreadyExists);
+        }
+
+        let application = Application {
+            campaign_id,
+            creator: creator.clone(),
+            pitch_uri,
+            proof_uri: None,
+            payout_amount: 0,
+            status: ads_bazaar_shared::ApplicationStatus::Pending,
+        };
+        storage::set_application(&env, &application);
+
+        events::CreatorApplied {
+            campaign_id,
+            creator,
+        }
+        .publish(&env);
+
+        Ok(())
     }
 
     /// Business approves a pending application and sets the agreed payout
