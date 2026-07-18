@@ -393,34 +393,79 @@ impl CampaignEscrowContract {
 
     /// Freeze a campaign's escrow so funds cannot be released while a
     /// dispute is under review. Callable only by the trusted
-    /// `dispute-resolution` contract set at `initialize`.
-    ///
-    /// TODO(contributors): implement once `dispute-resolution`'s call
-    /// interface is finalized. This should be an authenticated
-    /// contract-to-contract call (verify `env.current_contract_address()`
-    /// caller via `require_auth` on the dispute contract's own invocation,
-    /// or restrict by checking `get_dispute_contract` matches the invoker).
-    #[allow(unused_variables)]
+    /// `dispute-resolution` contract set at `initialize`: that contract
+    /// must authorize the call with its own contract address, which this
+    /// function checks against `storage::get_dispute_contract`.
     pub fn freeze_for_dispute(
         env: Env,
         campaign_id: CampaignId,
         creator: Address,
     ) -> Result<(), Error> {
-        todo!("design + implement dispute freeze hook — see doc comment above")
+        let dispute_contract = storage::get_dispute_contract(&env)?;
+        dispute_contract.require_auth();
+
+        let mut application = storage::get_application(&env, campaign_id, &creator)?;
+        if application.status != ads_bazaar_shared::ApplicationStatus::ProofSubmitted
+            && application.status != ads_bazaar_shared::ApplicationStatus::Approved
+        {
+            return Err(Error::InvalidStatus);
+        }
+
+        application.status = ads_bazaar_shared::ApplicationStatus::Disputed;
+        storage::set_application(&env, &application);
+
+        Ok(())
     }
 
     /// Apply a dispute outcome (from `dispute-resolution`) by releasing or
-    /// refunding the frozen escrow amount accordingly.
-    ///
-    /// TODO(contributors): implement alongside `freeze_for_dispute`.
-    #[allow(unused_variables)]
+    /// refunding the frozen escrow amount accordingly. `creator_bps` is the
+    /// share (in basis points) of the disputed `payout_amount` awarded to
+    /// the creator; the remainder returns to the business. Callable only by
+    /// the trusted `dispute-resolution` contract set at `initialize`.
     pub fn resolve_dispute_payout(
         env: Env,
         campaign_id: CampaignId,
         creator: Address,
         creator_bps: i128,
     ) -> Result<(), Error> {
-        todo!("design + implement dispute payout resolution — see doc comment above")
+        let dispute_contract = storage::get_dispute_contract(&env)?;
+        dispute_contract.require_auth();
+
+        if !(0..=ads_bazaar_shared::BASIS_POINTS_DENOMINATOR).contains(&creator_bps) {
+            return Err(Error::InvalidAmount);
+        }
+
+        let campaign = storage::get_campaign(&env, campaign_id)?;
+        let mut application = storage::get_application(&env, campaign_id, &creator)?;
+        if application.status != ads_bazaar_shared::ApplicationStatus::Disputed {
+            return Err(Error::InvalidStatus);
+        }
+
+        let disputed_amount = application.payout_amount;
+        let creator_amount =
+            (disputed_amount * creator_bps) / ads_bazaar_shared::BASIS_POINTS_DENOMINATOR;
+        let business_amount = disputed_amount - creator_amount;
+
+        let token = soroban_sdk::token::Client::new(&env, &campaign.asset.token);
+        let contract_address = env.current_contract_address();
+        if creator_amount > 0 {
+            token.transfer(&contract_address, &creator, &creator_amount);
+        }
+        if business_amount > 0 {
+            token.transfer(&contract_address, &campaign.business, &business_amount);
+        }
+
+        application.status = ads_bazaar_shared::ApplicationStatus::Paid;
+        storage::set_application(&env, &application);
+
+        events::PaymentReleased {
+            campaign_id,
+            creator,
+            amount: creator_amount,
+        }
+        .publish(&env);
+
+        Ok(())
     }
 
     /// Read-only lookup of a campaign's current state.

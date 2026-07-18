@@ -43,6 +43,7 @@ pub enum ApplicationStatus {
     Approved,
     Rejected,
     ProofSubmitted,
+    Disputed,
     Paid,
 }
 
