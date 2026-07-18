@@ -16,6 +16,7 @@ pub struct Campaign {
     pub escrow_balance: i128,
     pub max_creators: u32,
     pub approved_count: u32,
+    pub paid_count: u32,
     /// Ledger timestamp (unix seconds) after which new applications are rejected.
     pub application_deadline: u64,
     /// Ledger timestamp (unix seconds) by which approved creators must submit proof.

@@ -94,6 +94,7 @@ impl CampaignEscrowContract {
             escrow_balance: 0,
             max_creators,
             approved_count: 0,
+            paid_count: 0,
             application_deadline,
             completion_deadline,
             metadata_uri,
@@ -286,13 +287,9 @@ impl CampaignEscrowContract {
     }
 
     /// Release an approved creator's escrowed payout after proof is
-    /// accepted, deducting the platform fee configured at `initialize`.
-    ///
-    /// TODO(contributors): implement. Decide who can trigger release
-    /// (business only? auto-release after a timeout past proof submission?)
-    /// and how the platform fee is collected (transferred to `admin`
-    /// immediately, or accrued for later sweep).
-    #[allow(unused_variables)]
+    /// accepted, deducting the platform fee configured at `initialize`. Only
+    /// the campaign's business can trigger release; the platform fee is
+    /// transferred to `admin` in the same call.
     pub fn release_payment(
         env: Env,
         business: Address,
@@ -300,7 +297,50 @@ impl CampaignEscrowContract {
         creator: Address,
     ) -> Result<(), Error> {
         business.require_auth();
-        todo!("design + implement payout release — see doc comment above")
+
+        let mut campaign = storage::get_campaign(&env, campaign_id)?;
+        if campaign.business != business {
+            return Err(Error::Unauthorized);
+        }
+        if campaign.status != ads_bazaar_shared::CampaignStatus::Active {
+            return Err(Error::InvalidStatus);
+        }
+
+        let mut application = storage::get_application(&env, campaign_id, &creator)?;
+        if application.status != ads_bazaar_shared::ApplicationStatus::ProofSubmitted {
+            return Err(Error::ProofNotSubmitted);
+        }
+
+        let fee_bps = storage::get_fee_bps(&env)?;
+        let payout_amount = application.payout_amount;
+        let fee_amount = (payout_amount * fee_bps) / ads_bazaar_shared::BASIS_POINTS_DENOMINATOR;
+        let creator_amount = payout_amount - fee_amount;
+
+        let token = soroban_sdk::token::Client::new(&env, &campaign.asset.token);
+        let contract_address = env.current_contract_address();
+        token.transfer(&contract_address, &creator, &creator_amount);
+        if fee_amount > 0 {
+            let admin = storage::get_admin(&env)?;
+            token.transfer(&contract_address, &admin, &fee_amount);
+        }
+
+        application.status = ads_bazaar_shared::ApplicationStatus::Paid;
+        storage::set_application(&env, &application);
+
+        campaign.paid_count += 1;
+        if campaign.paid_count == campaign.approved_count {
+            campaign.status = ads_bazaar_shared::CampaignStatus::Completed;
+        }
+        storage::set_campaign(&env, &campaign);
+
+        events::PaymentReleased {
+            campaign_id,
+            creator,
+            amount: creator_amount,
+        }
+        .publish(&env);
+
+        Ok(())
     }
 
     /// Cancel a campaign and refund any remaining escrow balance to the
